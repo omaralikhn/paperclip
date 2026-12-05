@@ -2565,11 +2565,12 @@ export function agentRoutes(
     agent: T,
     input?: { files: Record<string, string>; entryFile?: string },
   ): Promise<T> {
-    if (!adapterSupportsInstructionsBundle(agent.adapterType)) {
+    const adapterConfig = asRecord(agent.adapterConfig) ?? {};
+    // NOTE: An exact-mode agent's promptTemplate is its whole user message, so it gets no bundle.
+    if (!adapterSupportsInstructionsBundle(agent.adapterType) || adapterConfig.exactMode === true) {
       return agent;
     }
 
-    const adapterConfig = asRecord(agent.adapterConfig) ?? {};
     const hasExplicitInstructionsBundle =
       Boolean(asNonEmptyString(adapterConfig.instructionsBundleMode))
       || Boolean(asNonEmptyString(adapterConfig.instructionsRootPath))
@@ -2630,7 +2631,7 @@ export function agentRoutes(
   }
 
   function assertNoNewAgentLegacyPromptTemplate(adapterType: string, adapterConfig: Record<string, unknown>) {
-    if (!adapterSupportsInstructionsBundle(adapterType)) return;
+    if (!adapterSupportsInstructionsBundle(adapterType) || adapterConfig.exactMode === true) return;
     if (
       Object.prototype.hasOwnProperty.call(adapterConfig, "promptTemplate")
       || Object.prototype.hasOwnProperty.call(adapterConfig, "bootstrapPromptTemplate")

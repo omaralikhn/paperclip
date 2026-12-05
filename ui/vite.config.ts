@@ -17,6 +17,14 @@ export default defineConfig(({ mode }) => ({
     ),
   },
   plugins: [react(), tailwindcss(), serviceWorkerBuildIdPlugin(), preloadIssueDetail()],
+  experimental: {
+    // NOTE: Chunk preloads resolve against the base path the server publishes at runtime, so one
+    //       build serves at the root and under PAPERCLIP_BASE_PATH.
+    renderBuiltUrl: (filename: string, { hostType }: { hostType: "js" | "css" | "html" }) =>
+      hostType === "js"
+        ? { runtime: `(window.__PAPERCLIP_BASE_PATH__ || "") + ${JSON.stringify(`/${filename}`)}` }
+        : hostType === "css" ? { relative: true } : `/${filename}`,
+  },
   build: {
     minify: "esbuild",
     rolldownOptions: {

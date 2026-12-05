@@ -1088,6 +1088,32 @@ describe("agent skill routes", () => {
     expect(mockAgentInstructionsService.materializeManagedBundle).not.toHaveBeenCalled();
   });
 
+  it("keeps the prompt template of an exact-mode Pi agent as its user message", async () => {
+    const res = await requestApp(await createApp(), (baseUrl) => request(baseUrl)
+      .post("/api/companies/company-1/agents")
+      .send({
+        name: "Hourly Hi",
+        role: "engineer",
+        adapterType: "pi_local",
+        runner: "legacy",
+        adapterConfig: {
+          exactMode: true,
+          model: "claude-bridge/claude-haiku-5-5",
+          systemPrompt: "",
+          promptTemplate: "hi",
+        },
+      }));
+
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(mockAgentService.create.mock.calls[0]?.[1]?.adapterConfig).toEqual({
+      exactMode: true,
+      model: "claude-bridge/claude-haiku-5-5",
+      systemPrompt: "",
+      promptTemplate: "hi",
+    });
+    expect(mockAgentInstructionsService.materializeManagedBundle).not.toHaveBeenCalled();
+  });
+
   it.each(["claude_local", "paperclip_runner"].flatMap((adapterType) =>
     ["agents", "agent-hires"].map((route) => ({ adapterType, route })),
   ))("materializes only the CEO entry file for $adapterType via $route", async ({ adapterType, route }) => {

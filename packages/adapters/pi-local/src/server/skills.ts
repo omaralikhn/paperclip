@@ -56,6 +56,8 @@ export async function syncPiSkills(
   ctx: AdapterSkillContext,
   desiredSkills: string[],
 ): Promise<AdapterSkillSnapshot> {
+  // NOTE: An exact-mode agent never links Paperclip skills into the Pi skills home.
+  if (ctx.config.exactMode === true) return buildPiSkillSnapshot(ctx.config);
   const availableEntries = await readPaperclipRuntimeSkillEntries(ctx.config, __moduleDir);
   const desiredSet = new Set([
     ...resolveLegacyPaperclipDesiredSkillNames({}, availableEntries),

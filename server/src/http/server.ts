@@ -2,13 +2,15 @@ import { createServer, type RequestListener, type ServerOptions } from "node:htt
 import { setupPluginApiWebSocketServer } from "../realtime/plugin-api-ws.js";
 import { setupRunnerPrpWebSocketServer } from "../realtime/runner-prp-ws.js";
 import { registerLocalRuntimeApiServer } from "../runtime-api.js";
+import { installBasePath, resolveBasePath } from "./base-path.js";
 
 /** Create the HTTP listener used by both production and custom launchers. */
 export function createPaperclipHttpServer(
   listener: RequestListener,
   options: { apiUrl: string; httpOptions?: ServerOptions },
 ) {
-  const server = createServer(options.httpOptions ?? {}, listener);
+  const server = createServer(options.httpOptions ?? {});
+  server.on("request", installBasePath(server, listener, resolveBasePath()));
   registerLocalRuntimeApiServer(server);
   // Native execution uses the listener even when a launcher has no browser
   // realtime connection. Register it before any run can be admitted.

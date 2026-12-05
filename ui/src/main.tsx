@@ -98,7 +98,8 @@ startPersistedQueryCache(queryClient, {
 });
 // Readers that start before the task page mounts share a hard load's bootstrap.
 adoptHardLoadChatBootstrap(queryClient);
-window.addEventListener("load", () => {
+// NOTE: sw.js caches root-absolute asset paths, so a board served under a base path runs without it.
+if (!window.__PAPERCLIP_BASE_PATH__) window.addEventListener("load", () => {
   startServiceWorkerUpdates({
     canReload: () => connectivity.getSnapshot().status === "online"
       && connectivity.getSnapshot().pendingWrites === 0 && queryClient.isMutating() === 0 && !hasPendingWrites(),
@@ -136,7 +137,7 @@ getOrCreatePaperclipReactRoot(window, rootElement).render(
         <SentryGate />
         <ProductAnalyticsGate />
         <ThemeProvider>
-          <BrowserRouter>
+          <BrowserRouter basename={window.__PAPERCLIP_BASE_PATH__}>
             <CompanyProvider>
               <ReplayWorkContentVisibility />
               <EditorAutocompleteProvider>

@@ -44,4 +44,18 @@ describe("pi local skill sync", () => {
     expect(after.entries.find((entry) => entry.key === paperclipKey)?.state).toBe("installed");
     expect((await fs.lstat(path.join(home, ".pi", "agent", "skills", "paperclip"))).isSymbolicLink()).toBe(true);
   });
+
+  it("leaves the Pi skills home untouched for an exact-mode agent", async () => {
+    const home = await makeTempDir("paperclip-pi-skill-sync-exact-");
+    cleanupDirs.add(home);
+
+    await syncPiSkills({
+      agentId: "agent-exact",
+      companyId: "company-1",
+      adapterType: "pi_local",
+      config: { exactMode: true, env: { HOME: home } },
+    }, [paperclipKey]);
+
+    expect(await fs.readdir(home)).toEqual([]);
+  });
 });

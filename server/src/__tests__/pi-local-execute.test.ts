@@ -208,6 +208,82 @@ describe("pi_local execute", () => {
     }
   });
 
+  it.each([
+    { systemPrompt: "", systemPromptArgs: ["--system-prompt", ""] },
+    { systemPrompt: undefined, systemPromptArgs: [] },
+  ])("runs an exact-mode agent with only its configured prompts (systemPrompt $systemPrompt)", async ({ systemPrompt, systemPromptArgs }) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-pi-exact-"));
+    const workspace = path.join(root, "workspace");
+    const commandPath = path.join(root, "pi");
+    const skillDir = path.join(root, "skills", "demo-skill");
+    const argsDumpPath = path.join(root, "captured-args.json");
+    const paperclipHome = path.join(root, "paperclip-home");
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.mkdir(skillDir, { recursive: true });
+    await fs.writeFile(path.join(skillDir, "SKILL.md"), "# demo-skill\n", "utf8");
+    await fs.writeFile(commandPath, `#!/usr/bin/env node
+if (process.argv.includes("--list-models")) {
+  console.log("provider  model");
+  console.log("claude-bridge    claude-haiku-5-5");
+  process.exit(0);
+}
+require("node:fs").writeFileSync(${JSON.stringify(argsDumpPath)}, JSON.stringify(process.argv.slice(2)));
+console.log(JSON.stringify({ type: "agent_start" }));
+console.log(JSON.stringify({ type: "turn_end", message: { role: "assistant", content: [{ type: "text", text: "Hello!" }] }, toolResults: [] }));
+console.log(JSON.stringify({ type: "agent_end", messages: [] }));
+`, "utf8");
+    await fs.chmod(commandPath, 0o755);
+
+    const previous = { HOME: process.env.HOME, PAPERCLIP_HOME: process.env.PAPERCLIP_HOME };
+    process.env.HOME = root;
+    process.env.PAPERCLIP_HOME = paperclipHome;
+
+    try {
+      const result = await execute({
+        runId: "run-pi-exact",
+        agent: { id: "agent-exact", companyId: "company-exact", name: "Hourly Hi", adapterType: "pi_local", adapterConfig: {} },
+        // NOTE: A saved session from an earlier run must not be resumed, so every run starts with an empty history.
+        runtime: { sessionId: "/earlier/session.jsonl", sessionParams: { sessionId: "/earlier/session.jsonl", cwd: workspace }, sessionDisplayId: null, taskKey: null },
+        config: {
+          command: commandPath,
+          cwd: workspace,
+          model: "claude-bridge/claude-haiku-5-5",
+          exactMode: true,
+          systemPrompt,
+          promptTemplate: "hi",
+          paperclipRuntimeSkills: [{ key: "demo-skill", runtimeName: "demo-skill", source: skillDir }],
+          paperclipSkillSync: { desiredSkills: ["demo-skill"] },
+        },
+        context: { wakeReason: "heartbeat_timer", taskId: "task-1" },
+        authToken: "run-jwt-token",
+        onLog: async () => {},
+      });
+
+      const sessionFiles = await fs.readdir(path.join(paperclipHome, "pi-sessions"));
+      expect(sessionFiles).toHaveLength(1);
+      const sessionPath = path.join(paperclipHome, "pi-sessions", sessionFiles[0]!);
+      expect(JSON.parse(await fs.readFile(argsDumpPath, "utf8"))).toEqual([
+        "--mode", "json", "-p",
+        ...systemPromptArgs,
+        "--provider", "claude-bridge",
+        "--model", "claude-haiku-5-5",
+        "--session", sessionPath,
+        "hi",
+      ]);
+      expect({ exitCode: result.exitCode, summary: result.summary, sessionId: result.sessionId }).toEqual({
+        exitCode: 0,
+        summary: "Hello!",
+        sessionId: sessionPath,
+      });
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("isolates server secrets during execution, model discovery, and environment probes", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-pi-env-"));
     const workspace = path.join(root, "workspace");

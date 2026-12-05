@@ -149,14 +149,15 @@ function resolvePiBiller(env: Record<string, string>, provider: string | null): 
   return provider === "openai" ? inferOpenAiCompatibleBiller(env, "openai") ?? "unknown" : provider ?? "unknown";
 }
 
-async function ensureSessionsDir(): Promise<string> {
-  await fs.mkdir(PAPERCLIP_SESSIONS_DIR, { recursive: true });
-  return PAPERCLIP_SESSIONS_DIR;
+// NOTE: Exact mode keeps its Pi session files under the Paperclip home, so a run never writes inside ~/.pi.
+function resolveExactModeSessionsDir(): string {
+  const paperclipHome = process.env.PAPERCLIP_HOME?.trim() || path.join(os.homedir(), ".paperclip");
+  return path.join(paperclipHome, "pi-sessions");
 }
 
-function buildSessionPath(agentId: string, timestamp: string): string {
+function buildSessionPath(sessionsDir: string, agentId: string, timestamp: string): string {
   const safeTimestamp = timestamp.replace(/[:.]/g, "-");
-  return path.join(PAPERCLIP_SESSIONS_DIR, `${safeTimestamp}-${agentId}.jsonl`);
+  return path.join(sessionsDir, `${safeTimestamp}-${agentId}.jsonl`);
 }
 
 function buildRemoteSessionPath(sessionRootDir: string, agentId: string, timestamp: string): string {
@@ -234,12 +235,18 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     legacyRemoteExecution: ctx.executionTransport?.remoteExecution,
   });
   const executionTargetIsRemote = adapterExecutionTargetIsRemote(executionTarget);
+  // NOTE: Exact mode builds the Pi command from adapter config only, with no Paperclip skills, prompt text, tools, or extension.
+  const exactMode = config.exactMode === true;
+  const exactSystemPrompt = typeof config.systemPrompt === "string" ? config.systemPrompt : null;
+  const sessionsDir = exactMode ? resolveExactModeSessionsDir() : PAPERCLIP_SESSIONS_DIR;
 
   const promptTemplate = asString(
     config.promptTemplate,
-    context.conversationMode === true
-      ? DEFAULT_PAPERCLIP_CONVERSATION_PROMPT_TEMPLATE
-      : DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
+    exactMode
+      ? ""
+      : context.conversationMode === true
+        ? DEFAULT_PAPERCLIP_CONVERSATION_PROMPT_TEMPLATE
+        : DEFAULT_PAPERCLIP_AGENT_PROMPT_TEMPLATE,
   );
   const hasCustomPromptTemplate = asString(config.promptTemplate, "").trim().length > 0;
   const command = asString(config.command, "pi");
@@ -271,12 +278,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   await ensureAdapterExecutionTargetLocalWorkspace(executionTarget, cwd);
 
   if (!executionTargetIsRemote) {
-    await ensureSessionsDir();
+    await fs.mkdir(sessionsDir, { recursive: true });
   }
 
   const piSkillEntries = await readPaperclipRuntimeSkillEntries(config, __moduleDir);
-  const desiredPiSkillNames = resolveLegacyPaperclipDesiredSkillNames(config, piSkillEntries);
-  if (!executionTargetIsRemote) {
+  const desiredPiSkillNames = exactMode ? [] : resolveLegacyPaperclipDesiredSkillNames(config, piSkillEntries);
+  if (!executionTargetIsRemote && !exactMode) {
     await ensurePiSkillsInjected(onLog, piSkillEntries, desiredPiSkillNames);
   }
 
@@ -528,7 +535,8 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       }
 
       const runtimeSessionParams = parseObject(runtime.sessionParams);
-      const runtimeSessionId = asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
+      // NOTE: Exact mode starts a fresh session every run, so earlier turns never reach the model.
+      const runtimeSessionId = exactMode ? "" : asString(runtimeSessionParams.sessionId, runtime.sessionId ?? "");
       const runtimeSessionCwd = asString(runtimeSessionParams.cwd, "");
       const runtimeRemoteExecution = parseObject(runtimeSessionParams.remoteExecution);
       const sessionTargetMatches = adapterExecutionTargetSessionMatches(runtimeRemoteExecution, runtimeExecutionTarget);
@@ -560,7 +568,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         ? runtimeSessionId
         : executionTargetIsRemote && remoteSessionRootDir
           ? buildRemoteSessionPath(remoteSessionRootDir, agent.id, new Date().toISOString())
-          : buildSessionPath(agent.id, new Date().toISOString());
+          : buildSessionPath(sessionsDir, agent.id, new Date().toISOString());
 
       if (runtimeSessionId && !canResumeSession) {
         const staleSessionCwdNote =
@@ -596,7 +604,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       }
 
       // Handle instructions file and build system prompt extension
-      const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
+      const instructionsFilePath = exactMode ? "" : asString(config.instructionsFilePath, "").trim();
       const resolvedInstructionsFilePath = instructionsFilePath
         ? path.resolve(cwd, instructionsFilePath)
         : "";
@@ -644,6 +652,9 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
       const commandNotes = (() => {
         const notes = [...preparedRuntimeConfig.notes];
+        if (exactMode) {
+          notes.push("Exact mode: Pi runs with the configured system prompt and message only, and no Paperclip skills, tools list, or extension.");
+        }
         if (stdoutLogMode !== "raw") {
           notes.push(`Pi stdout run-log compaction mode: ${stdoutLogMode}`);
         }
@@ -668,19 +679,23 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         args.push("--mode", "json");
         args.push("-p"); // Non-interactive mode: process prompt and exit
 
-        // Use --append-system-prompt to extend Pi's default system prompt
-        args.push("--append-system-prompt", renderedSystemPromptExtension);
+        if (exactMode) {
+          if (exactSystemPrompt !== null) args.push("--system-prompt", exactSystemPrompt);
+        } else {
+          // Use --append-system-prompt to extend Pi's default system prompt
+          args.push("--append-system-prompt", renderedSystemPromptExtension);
+        }
 
         if (provider) args.push("--provider", provider);
         if (modelId) args.push("--model", modelId);
         if (thinking) args.push("--thinking", thinking);
 
-        args.push("--tools", "read,bash,edit,write,grep,find,ls");
+        if (!exactMode) args.push("--tools", "read,bash,edit,write,grep,find,ls");
         args.push("--session", sessionFile);
-        args.push("--skill", remoteSkillsDir ?? PI_AGENT_SKILLS_DIR);
+        if (!exactMode) args.push("--skill", remoteSkillsDir ?? PI_AGENT_SKILLS_DIR);
 
         if (extraArgs.length > 0) args.push(...extraArgs);
-        args.push("--extension", attributionExtensionPath);
+        if (!exactMode) args.push("--extension", attributionExtensionPath);
 
         // Add the user prompt as the last argument
         args.push(userPrompt);
@@ -690,7 +705,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
 
       const runAttempt = async (sessionFile: string) => {
         const attemptResumedSession = canResumeSession && sessionFile === sessionPath;
-        await hydrateFreshSessionHandoff(ctx, { resumedSession: attemptResumedSession });
+        if (!exactMode) await hydrateFreshSessionHandoff(ctx, { resumedSession: attemptResumedSession });
         const attemptSections = selectPaperclipPromptSections(context, {
           resumedSession: attemptResumedSession,
           includeCommunicationGuidance: false,
@@ -712,11 +727,16 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
           sessionHandoffNote,
           attemptRenderedHeartbeatPrompt,
         ]);
-        const userPrompt = joinPromptSections([
-          selectInitialCommunicationGuidance(context, { resumedSession: attemptResumedSession }),
-          attemptBaseUserPrompt,
-        ]);
-        const promptMetrics = {
+        const userPrompt = exactMode
+          ? renderTemplate(promptTemplate, templateData)
+          : joinPromptSections([
+            selectInitialCommunicationGuidance(context, { resumedSession: attemptResumedSession }),
+            attemptBaseUserPrompt,
+          ]);
+        const promptMetrics: Record<string, number> = exactMode ? {
+          systemPromptChars: exactSystemPrompt?.length ?? 0,
+          promptChars: userPrompt.length,
+        } : {
           systemPromptChars: renderedSystemPromptExtension.length,
           promptChars: userPrompt.length,
           bootstrapPromptChars: attemptBootstrapPrompt.length,
@@ -896,7 +916,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         );
         const newSessionPath = executionTargetIsRemote && remoteSessionRootDir
           ? buildRemoteSessionPath(remoteSessionRootDir, agent.id, new Date().toISOString())
-          : buildSessionPath(agent.id, new Date().toISOString());
+          : buildSessionPath(sessionsDir, agent.id, new Date().toISOString());
         if (executionTargetIsRemote) {
           await ensureAdapterExecutionTargetFile(runId, executionTarget, newSessionPath, {
             cwd,
