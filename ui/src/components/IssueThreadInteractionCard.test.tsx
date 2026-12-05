@@ -8,6 +8,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent } from "@paperclipai/shared";
 import { ApiError } from "../api/client";
 import { IssueThreadInteractionCard } from "./IssueThreadInteractionCard";
+import { TaskChatCompactInteractionCard } from "./task-chat/TaskChatCompactInteractionCard";
+import type { IssueThreadInteraction } from "../lib/issue-thread-interactions";
 import { ThemeProvider } from "../context/ThemeContext";
 import { TooltipProvider } from "./ui/tooltip";
 import {
@@ -120,6 +122,29 @@ vi.mock("./task-chat/TaskChatRichInput", () => ({
     <textarea aria-label="Canonical answer" value={value} onChange={(event) => onChange(event.target.value)} />
   ),
 }));
+
+function renderTaskChatCard(interaction: IssueThreadInteraction) {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+  act(() => {
+    root?.render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <ThemeProvider>
+            <TaskChatCompactInteractionCard interaction={interaction} presentation="timeline" />
+          </ThemeProvider>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+  });
+
+  return container;
+}
 
 function renderCard(
   props: Partial<ComponentProps<typeof IssueThreadInteractionCard>> = {},
@@ -1366,6 +1391,54 @@ describe("IssueThreadInteractionCard", () => {
     expect(host.textContent).toContain("expired after a later comment");
     expect(host.textContent).toContain("cannot be");
     expect(host.textContent?.toLowerCase()).toContain("revert");
+  });
+
+  it("opens a compact pending item's details from a closed disclosure", async () => {
+    const interaction = structuredClone(pendingRequestItemVerdictsInteraction);
+    interaction.payload.items = [{
+      id: "defer-reads",
+      label: "Defer screenshot reads",
+      description: "$0.74 · 9 turns · 2 sessions · #7",
+      previewMarkdown: "**Fix** (harness behavior): defer the read.\n\n`agent-loop.ts`",
+    }];
+    const host = renderCard({ presentationVariant: "coordinator-decision", interaction });
+    const details = host.querySelector<HTMLDetailsElement>('[data-item-id="defer-reads"] details');
+    expect(details?.open).toBe(false);
+
+    await act(async () => {
+      details?.querySelector("summary")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(details?.open).toBe(true);
+    expect(details?.textContent).toBe("DetailsFix (harness behavior): defer the read.\nagent-loop.ts");
+    expect(details?.querySelector(".paperclip-markdown strong")?.textContent).toBe("Fix");
+  });
+
+  it("keeps each decided item's description and details in the task chat receipt", async () => {
+    const interaction = structuredClone(completeRequestItemVerdictsInteraction);
+    interaction.payload.items = [{
+      id: "defer-reads",
+      label: "Defer screenshot reads",
+      description: "$0.74 · 9 turns · 2 sessions · #7",
+      previewMarkdown: "**Fix** (harness behavior): defer the read.\n\n`agent-loop.ts`",
+    }];
+    interaction.result = { version: 1, outcome: "resolved", complete: true, items: [{
+      id: "defer-reads", verdict: "reject", reason: "Covered upstream",
+      resolvedByUserId: "user-1", resolvedAt: new Date("2026-12-05T10:00:00.000Z"),
+    }] };
+    const host = renderTaskChatCard(interaction);
+    const receiptItem = host.querySelector('[data-testid="task-chat-interaction-receipt"] [data-item-id="defer-reads"]');
+    const details = receiptItem?.querySelector("details");
+    expect(details?.open).toBe(false);
+
+    await act(async () => {
+      details?.querySelector("summary")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(details?.open).toBe(true);
+    expect(receiptItem?.textContent).toBe(
+      "Defer screenshot reads · reject — Covered upstream$0.74 · 9 turns · 2 sessions · #7DetailsFix (harness behavior): defer the read.\nagent-loop.ts",
+    );
   });
 });
 

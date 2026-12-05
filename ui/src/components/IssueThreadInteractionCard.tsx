@@ -4053,6 +4053,12 @@ function RequestItemVerdictsCard({
                       : applying ? <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />Applying…</span>
                       : <ItemVerdictSegmentedControl compact itemId={item.id} verdicts={enabledVerdicts} value={draft?.verdict ?? null} disabled={working} onSelect={(verdict) => toggleDraft(item.id, verdict)} />}
                   </div>
+                  {item.previewMarkdown ? <details>
+                    <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Details</summary>
+                    <div className="mt-2 rounded-sm bg-muted/40 px-2.5 py-2 text-xs">
+                      <MarkdownBody externalReferences={externalReferences}>{item.previewMarkdown}</MarkdownBody>
+                    </div>
+                  </details> : null}
                   {!resolved && !applying && draft && requireReasonOn.has(draft.verdict) ? (
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor={`${interaction.id}-${item.id}-reason`} className="text-xs font-medium text-foreground">{reasonLabel}</label>

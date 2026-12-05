@@ -521,14 +521,31 @@ function ReceiptDisclosure({
       <div>
         <p className="text-sm text-foreground">{interaction.payload.prompt}</p>
         {decidedItems.length > 0 ? (
-          <ul className="mt-2 grid gap-1 text-sm">
+          <ul className="mt-2 grid gap-2 text-sm">
             {decidedItems.map((item) => {
               const verdict = verdicts.get(item.id);
               return (
-                <li key={item.id}>
+                <li key={item.id} data-item-id={item.id}>
                   <span className="font-medium">{item.label}</span> ·{" "}
                   {verdict?.verdict}
                   {verdict?.reason ? ` — ${verdict.reason}` : ""}
+                  {item.description ? (
+                    <p className="text-xs leading-4 text-muted-foreground">
+                      {item.description}
+                    </p>
+                  ) : null}
+                  {item.previewMarkdown ? (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                        Details
+                      </summary>
+                      <div className="mt-2 rounded-sm bg-muted/40 px-2.5 py-2 text-xs">
+                        <MarkdownBody externalReferences={externalReferences}>
+                          {item.previewMarkdown}
+                        </MarkdownBody>
+                      </div>
+                    </details>
+                  ) : null}
                 </li>
               );
             })}
